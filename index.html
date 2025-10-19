@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>YouTube — Audio Only</title>
+<style>
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#0f1724;color:#e6eef8;margin:0}
+  .card{width:100%;max-width:720px;padding:20px;border-radius:12px;background:linear-gradient(180deg,#0b1220 0%, #0f1724 100%);box-shadow:0 10px 30px rgba(2,6,23,.6)}
+  h1{margin:0 0 12px 0;font-size:18px}
+  p.small{margin:0 0 16px 0;color:#9fb0d0;font-size:13px}
+  .row{display:flex;gap:8px;align-items:center}
+  input[type=text]{flex:1;padding:10px 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:rgba(255,255,255,0.02);color:inherit}
+  button{padding:10px 12px;border-radius:8px;border:none;background:#1f7ae0;color:white;cursor:pointer}
+  button.secondary{background:#334155}
+  .controls{display:flex;gap:8px;margin-top:12px;align-items:center}
+  .status{margin-top:12px;color:#a8c0e8;font-size:14px}
+  .progress{height:6px;background:rgba(255,255,255,0.06);border-radius:6px;overflow:hidden;margin-top:10px}
+  .progress > i{display:block;height:100%;width:0%;background:linear-gradient(90deg,#38bdf8,#7c3aed)}
+  /* Sembunyikan tampilan iframe tapi jangan display:none (agar audio tetap berfungsi) */
+  #player{width:1px;height:1px;opacity:0;position:fixed;left:-9999px;top:0;pointer-events:none}
+  footer{margin-top:14px;color:#90a4c2;font-size:12px}
+</style>
+</head>
+<body>
+  <div class="card" role="main">
+    <h1>YouTube — Audio Only</h1>
+    <p class="small">Tempel link YouTube di bawah lalu klik <strong>Play</strong>. Video disembunyikan — hanya audio yang diputar.</p>
+
+    <div class="row">
+      <input id="url" type="text" placeholder="Tempel link YouTube (contoh: https://www.youtube.com/watch?v=... atau https://youtu.be/...)">
+      <button id="loadBtn">Load</button>
+    </div>
+
+    <div class="controls" aria-hidden="false">
+      <button id="playPause" class="secondary" disabled>Play</button>
+      <button id="stop" class="secondary" disabled>Stop</button>
+      <label style="display:flex;align-items:center;gap:8px;margin-left:auto">
+        Vol
+        <input id="vol" type="range" min="0" max="100" value="80" />
+      </label>
+    </div>
+
+    <div class="status" id="status">Belum memuat video.</div>
+
+    <div class="progress" aria-hidden="true"><i id="bar"></i></div>
+
+    <footer>Catatan: browser mungkin memerlukan interaksi (klik) sebelum audio otomatis berjalan.</footer>
+  </div>
+
+  <!-- Container iframe YouTube (disembunyikan secara visual tapi tetap aktif) -->
+  <div id="player"></div>
+
+  <script>
+    // Insert YouTube IFrame API
+    const tag = document.createElement('script');
+    tag.src = "https://www.youtube.com/iframe_api";
+    document.head.appendChild(tag);
+
+    let player = null;
+    let currentVideoId = null;
+    let isPlaying = false;
+    const statusEl = document.getElementById('status');
+    const barEl = document.getElementById('bar');
+    const playPauseBtn = document.getElementById('playPause');
+    const stopBtn = document.getElementById('stop');
+    const volEl = document.getElementById('vol');
+
+    // Utility: ambil videoId dari url
+    function extractVideoId(url) {
+      if (!url) return null;
+      try {
+        // Jika hanya id diberikan
+        if (/^[A-Za-z0-9_-]{11}$/.test(url)) return url;
+        const u = new URL(url.startsWith('http') ? url : 'https://'+url);
+        // youtube.com/watch?v=...
+        if (u.hostname.includes('youtube.com')) {
+          return u.searchParams.get('v');
+        }
+        // youtu.be/...
+        if (u.hostname.includes('youtu.be')) {
+          return u.pathname.slice(1);
+        }
+        return null;
+      } catch(e){
+        return null;
+      }
+    }
+
+    // Dipanggil saat API siap
+    function onYouTubeIframeAPIReady() {
+      // nanti akan dibuat player saat user load video
+      console.log('YT API ready');
+    }
+
+    // Buat atau load video di player
+    function loadVideoById(vid) {
+      if (!vid) return;
+      currentVideoId = vid;
+      if (player) {
+        player.loadVideoById(vid);
+      } else {
+        player = new YT.Player('player', {
+          height: '1',
+          width: '1',
+          videoId: vid,
+          playerVars: {
+            autoplay: 1,
+            controls: 0,
+            modestbranding: 1,
+            rel: 0,
+            playsinline: 1
+          },
+          events: {
+            'onReady': onPlayerReady,
+            'onStateChange': onPlayerStateChange,
+            'onError': onPlayerError
+          }
+        });
+      }
+      statusEl.textContent = 'Memuat...';
+      playPauseBtn.disabled = false;
+      stopBtn.disabled = false;
+    }
+
+    function onPlayerReady(event) {
+      // set volume awal
+      player.setVolume(parseInt(volEl.value));
+      // jangan auto-play bila browser blocking; tunggu interaksi
+      statusEl.textContent = 'Siap — klik Play untuk memutar audio.';
+      updateProgress();
+    }
+
+    function onPlayerStateChange(e) {
+      // states: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering
+      if (e.data === YT.PlayerState.PLAYING) {
+        isPlaying = true;
+        playPauseBtn.textContent = 'Pause';
+        statusEl.textContent = 'Memutar — audio aktif.';
+      } else if (e.data === YT.PlayerState.PAUSED) {
+        isPlaying = false;
+        playPauseBtn.textContent = 'Play';
+        statusEl.textContent = 'Dijeda.';
+      } else if (e.data === YT.PlayerState.ENDED) {
+        isPlaying = false;
+        playPauseBtn.textContent = 'Play';
+        statusEl.textContent = 'Selesai.';
+      } else if (e.data === YT.PlayerState.BUFFERING) {
+        statusEl.textContent = 'Buffering...';
+      } else if (e.data === -1) {
+        statusEl.textContent = 'Siap.';
+      }
+    }
+
+    function onPlayerError(e) {
+      statusEl.textContent = 'Terjadi error saat memuat video.';
+      console.error('YT error', e);
+    }
+
+    // Tombol & input
+    document.getElementById('loadBtn').addEventListener('click', () => {
+      const url = document.getElementById('url').value.trim();
+      const id = extractVideoId(url);
+      if (!id) {
+        statusEl.textContent = 'Link / ID YouTube tidak valid.';
+        return;
+      }
+      loadVideoById(id);
+    });
+
+    playPauseBtn.addEventListener('click', () => {
+      if (!player) return;
+      if (isPlaying) {
+        player.pauseVideo();
+      } else {
+        // Memastikan user interaction (klik) terjadi sehingga browser mengizinkan audio
+        player.playVideo();
+      }
+    });
+
+    stopBtn.addEventListener('click', () => {
+      if (!player) return;
+      player.stopVideo();
+      isPlaying = false;
+      playPauseBtn.textContent = 'Play';
+      statusEl.textContent = 'Dihentikan.';
+      barEl.style.width = '0%';
+    });
+
+    volEl.addEventListener('input', () => {
+      if (!player) return;
+      player.setVolume(parseInt(volEl.value));
+    });
+
+    // Update progress bar berkala
+    function updateProgress() {
+      if (!player || typeof player.getDuration !== 'function') {
+        requestAnimationFrame(updateProgress);
+        return;
+      }
+      try {
+        const dur = player.getDuration();
+        const pos = player.getCurrentTime();
+        if (dur && dur > 0) {
+          const pct = Math.max(0, Math.min(100, (pos / dur) * 100));
+          barEl.style.width = pct + '%';
+        }
+      } catch(e){}
+      requestAnimationFrame(updateProgress);
+    }
+
+    // Pastikan fungsi onYouTubeIframeAPIReady tersedia global (dibutuhkan oleh API)
+    window.onYouTubeIframeAPIReady = onYouTubeIframeAPIReady;
+  </script>
+</body>
+  </html>
